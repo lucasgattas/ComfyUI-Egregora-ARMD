@@ -7,7 +7,7 @@ ARMD (Adaptive Regional Mixture of Diffusers) is a regional conditioning layer f
 
 It is a ComfyUI-native operationalization of the regional diffusion idea behind Mixture of Diffusers, with the region geometry exposed in the graph: which area a prompt owns, which crop the model reads, and which pixels are written back are all visible nodes you can inspect and adjust.
 
-![1024 px input on top, ARMD result at 4K with ControlNet below](docs/images/hero.webp)
+<p align="center"><img src="docs/images/hero.webp" width="560" alt="1024 px input on top, ARMD result at 4K with ControlNet below"></p>
 
 <p align="center"><sub>1024 px input (top) and the same scene at 4K with ARMD plus ControlNet (bottom), default settings, kl_optimal scheduler.</sub></p>
 
@@ -105,7 +105,7 @@ Starting point for upscaling a 1024 px source to 4096 px: region size 1024, `reg
 
 Manual prompting is the intended mode. A vision-language model can write the first draft, one caption per core crop, and you edit from there.
 
-![Blank-canvas composition from nine regional prompts](docs/images/composition.webp)
+<p align="center"><img src="docs/images/composition.webp" width="720" alt="Blank-canvas composition from nine regional prompts"></p>
 
 <p align="center"><sub>Blank canvas at denoise 1.0: nine prompts in plan order on the left, the composed result on the right.</sub></p>
 
