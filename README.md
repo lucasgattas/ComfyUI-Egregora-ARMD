@@ -1,583 +1,131 @@
-# 🌐 Egregora ARMD
+# ComfyUI-Egregora-ARMD
 
-**ARMD** stands for **Adaptive Regional Mixture of Diffusers**.
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.19656760.svg)](https://doi.org/10.5281/zenodo.19656760)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Egregora ARMD is a regional diffusion workflow for **semantic upscaling**, **multi-prompt image generation**, and **adaptive regional reconstruction** in ComfyUI.
+ARMD (Adaptive Regional Mixture of Diffusers) is a regional conditioning layer for ComfyUI. It keeps shared-canvas denoising and replaces a single global prompt with one prompt per region, so each part of the image can be described on its own terms instead of every prompt competing for the same pixels.
 
-It is designed around a simple idea: keep the benefits of **shared-canvas denoising**, but give different regions of the image **different prompts** without letting those prompts fight over the same space.
+It is a ComfyUI-native operationalization of the regional diffusion idea behind Mixture of Diffusers, with the region geometry exposed in the graph: which area a prompt owns, which crop the model reads, and which pixels are written back are all visible nodes you can inspect and adjust.
 
-Instead of treating each tile as a fully independent img2img job, ARMD uses:
+Use it for:
 
-- **core regions** for local semantic ownership
-- **context regions** so neighboring areas can still inform each other
-- **feathered write-back** to reduce seams during recombination
+- creative upscaling of an existing image with per-region prompts, at denoise values where a global prompt starts to drift
+- multi-prompt composition on an empty latent
+- upscaling pipelines where one global prompt produces semantic drift in large flat areas, such as sky, water, or studio backdrops
 
-This makes it especially useful for creative upscaling, regional prompting, and structured scene generation.
+## Install
 
----
-
-## ✨ What this node pack is for
-
-ARMD is meant for workflows where a single global prompt is not enough.
-
-Typical use cases:
-
-- **Creative upscaling** of existing images with per-region prompts
-- **Regional prompt automation** using captioners / VLMs
-- **Manual per-region prompting**
-- **Shared-canvas denoising** with better local coherence than independent tiled img2img
-- **Blank-canvas multi-prompt generation** using an Empty Latent or aligned base image
-
-This is useful when you want to create or improve:
-
-- skies, clouds, sun, mountains, forests, gardens, buildings, vehicles, subjects, or objects in different parts of the same image
-- scenes that need different semantic instructions across the frame
-- outputs that should remain coherent without strong tile-by-tile disagreement
-
----
-
-## 🧠 Core idea behind ARMD
-
-Many tiled workflows improve memory usage and resolution, but they often fail when different tiles start inventing structure independently.
-
-That usually creates:
-
-- visible seams
-- ghosting
-- inconsistent structures across tile boundaries
-- tile-by-tile color drift
-- conflicting semantic decisions in overlap zones
-
-ARMD addresses this by separating **context** from **ownership**.
-
-Each region has:
-
-- a **core region**: the area that actually belongs to that prompt
-- a **context region**: an expanded area that gives surrounding information to the model
-- a **write-back region** with feathering: so the tile can blend back into the canvas smoothly without taking full control of neighboring semantic zones
-
-This makes ARMD much more suitable for **creative** diffusion workflows than naive tiled recombination.
-
----
-
-## ✅ Why this works better than independent tile generation
-
-ARMD is not just “tile upscaling with prompts”.
-
-In classic tiled img2img:
-
-- tiles are often generated too independently
-- overlap zones may receive different structures from different prompts
-- recombination tries to blend incompatible hypotheses
-- ghosting and seams appear when prompts diverge too much
-
-In ARMD:
-
-- prompts stay tied to **local core regions**
-- tiles still see more context through expanded context crops
-- write-back is feathered rather than fully competitive
-- neighboring tiles can remain aware of each other without mixing prompt ownership too aggressively
-
-That balance is what makes ARMD effective both for:
-
-- **upscaling from a source image**
-- **generation from scratch**
-
----
-
-## 🎯 Current scope
-
-ARMD is currently focused on **regional creative upscaling and regional image generation inside ComfyUI**.
-
-The strongest practical scope is:
-
-- **SDXL-based workflows**
-- **Z-Image Turbo workflows**
-- tiled or high-resolution generation where one global prompt is too weak
-- workflows that benefit from regional prompts, captioner-generated prompts, or manually edited regional descriptions
-
-Z-Image Turbo is intentionally kept in scope because it can produce strong creative reconstruction results with ARMD, especially when regional prompts are clear and the workflow is tuned for high-resolution generation.
-
-SeedVR2 is **not** part of the core ARMD mechanism, but it is an important complementary upscaler / refinement stage. It can be used after ARMD, or together with tile-oriented workflows such as Divide-and-Enhance, to further improve texture, detail, and temporal or local consistency depending on the pipeline.
-
-In other words:
-
-- **ARMD** handles regional semantic coordination during diffusion.
-- **Divide-and-Enhance** remains useful for controlled tile extraction / reconstruction and conservative enhancement workflows.
-- **SeedVR2** can be used as a strong complementary enhancement or refinement method, especially when applied to well-prepared tiles or already coherent ARMD outputs.
-
-This project does not claim that ARMD replaces every upscaler. It is aimed at the specific problem of **regional semantic control in shared-canvas diffusion**.
-
----
-
-## 🆕 What changed in v0.1.2
-
-### Bug fixes
-
-- **Negative prompts with text now work correctly**
-  - The previous cross-attention length strategy could cause OOM and visual deformation when prompt lengths differed too much.
-  - ARMD now uses **max-length + zero-padding** instead of semantic repetition.
-  - This avoids the LCM explosion problem and prevents explicit token duplication.
-
-- **`pooled_output` is now preserved for SDXL-style workflows**
-  - Regional conditioning now preserves `pooled_output` instead of dropping it.
-  - Each region can inject its own pooled style embedding instead of inheriting only a global placeholder.
-  - This is especially important for SDXL and Z-Image Turbo workflows where the conditioning layout is compatible.
-
-- **Unnecessary CPU↔GPU transfers were removed from conditioning**
-  - Regional conditioning tensors are no longer forced through extra CPU round-trips before use.
-
-### Performance improvements
-
-- **Length-aware batching for mixed regional prompt sizes**
-  - Regions are grouped by context bbox size and then sorted by prompt length inside those groups.
-  - This reduces useless cross-attention padding when users mix short and long prompts.
-  - In practical mixed-prompt scenarios, this can reduce attention waste substantially, especially in **6K+** workflows with many regions.
-
-### Robustness improvements
-
-- **Strict validation before injecting pooled embeddings into `y`**
-  - ARMD now validates pooled tensor shape before injecting it into SDXL-style `y`.
-  - If the architecture does not match the expected layout, ARMD safely falls back instead of silently corrupting the tensor.
-
-- **More tolerant exact-canvas fitting**
-  - `fit_image_to_exact_canvas` now uses a **1% relative aspect-ratio tolerance** instead of an ultra-strict near-zero threshold.
-  - This avoids false mismatches caused by rounding in upstream resize pipelines.
-
----
-
-## 🧩 Included nodes
-
-### 🧭 Egregora Region Plan
-Builds the spatial layout used by ARMD.
-
-It:
-- aligns the working canvas
-- divides the image into **core regions**
-- expands them into **context regions**
-- prepares batching metadata
-- outputs region order text for prompt assignment
-- optionally works from an **IMAGE**, a **LATENT**, or both
-
-This node is the backbone of the workflow.
-
-### 🧠 Egregora Regional Conditioning
-Encodes one prompt per region.
-
-It creates:
-- regional positive conditioning
-- regional negative conditioning
-- placeholder positive conditioning
-- placeholder negative conditioning
-
-These placeholders are useful for compatibility with nodes that still expect standard conditioning objects.
-
-In v0.1.2, regional conditioning also preserves:
-- `c_crossattn`
-- `pooled_output` when available
-- extra conditioning fields needed for safer SDXL-style regional injection
-
-### 🌐 Egregora Adaptive Diffusion Apply
-Applies ARMD to a model.
-
-This is the main node that patches the model so regional conditioning can be used during denoising.
-
-It:
-- reads the region plan
-- reads per-region conditioning
-- builds regional runtime batches
-- uses context regions for reading
-- writes back using feathered local ownership
-
-In v0.1.2, batching is also more efficient for mixed prompt sizes, and debug logging is clearer when batch order differs from spatial order.
-
-### 🔎 Egregora Region Select
-Lets you inspect a single region for:
-- manual prompt writing
-- captioning workflows
-- debugging region order
-
-### 🧩 Egregora Spatial Tensor Pack
-Packs spatial tensors into a runtime payload adapter.
-
-Useful for advanced workflows that pass extra runtime tensors.
-
-### 📦 Egregora Static Payload Pack
-Packs static runtime values into a runtime payload adapter.
-
-### 🔗 Egregora Runtime Adapter Merge
-Merges multiple runtime payload adapters.
-
-### 📐 Egregora Restore Original Size
-Restores the final image back to the original framing after `pad_reflect` alignment.
-
-This is useful because ARMD may internally pad the image to a safer working canvas, while you still want the final output to match the original framing.
-
-Note: this node can restore padding-based alignment. It cannot recover pixels removed by `floor_crop`, because cropping is destructive.
-
----
-
-## 🖼️ Alignment modes
-
-ARMD keeps alignment intentionally simple.
-
-### `pad_reflect` ✅ recommended
-This is the default and recommended mode.
-
-It:
-- preserves the original framing better
-- avoids deformation
-- avoids discarding image content
-- pads only where necessary
-
-This is the safest general-purpose option.
-
-### `floor_crop`
-This crops the image down to the nearest compatible size.
-
-Use it only if you explicitly prefer cropping over padding.
-
-Because this mode removes pixels, it is not reversible by `Egregora Restore Original Size`.
-
-### Exact canvas fit when using IMAGE + LATENT
-When a LATENT defines the canvas and an IMAGE is also provided, ARMD uses an exact-canvas fitting path rather than reflect-padding the image arbitrarily.
-
-This path now tolerates small upstream aspect-ratio rounding differences, while still rejecting real mismatches.
-
----
-
-## 📏 Region planning and defaults
-
-ARMD works best with a **core + context + feather** strategy.
-
-Recommended starting values:
-
-- `region_width = 1024`
-- `region_height = 1024`
-- `region_overlap = 384`
-- `blend_feather = 64`
-
-How to think about them:
-
-- **region_width / region_height** define the region scale
-- **region_overlap** acts as **context padding**
-- **blend_feather** controls the soft transition on write-back
-
-Practical rule of thumb:
-
-- context overlap around **1/3 to 3/8** of tile size
-- feather around **1/16 to 1/8** of tile size
-
-Examples:
-- for `1024` tiles → `384 / 64`
-- for `768` tiles → `256 / 48` or `256 / 64`
-- for `512` tiles → `192 / 32` or `192 / 48`
-
----
-
-## ✍️ Manual prompt input rule
-
-**ARMD reads regional prompts line by line.**
-
-That means:
-
-- **one non-empty line = one region prompt**
-- blank lines are ignored
-- the number of positive prompts must match the number of regions exactly
-
-Example:
-
-```text
-the sky
-the sky
-the sun
-a beautiful mansion house
-a beautiful garden
-a beautiful forest
-grass and flowers
-a nice white ferrari on a grassy field
-grass
+```bash
+cd ComfyUI/custom_nodes
+git clone https://github.com/lucasgattas/ComfyUI-Egregora-ARMD
 ```
 
-If your region plan produces 9 regions, you must provide 9 positive prompt lines.
+Then restart ComfyUI, or install `ComfyUI-Egregora-ARMD` through ComfyUI Manager. Nodes appear under the `Egregora-ARMD` category.
 
-### Negative prompts
-Negative prompts can be used in three ways:
+Requirements: Python 3.10 or newer, plus `numpy`, `opencv-python`, `PyWavelets`, and `torch` (already present in most ComfyUI installs). No model files are bundled.
 
-- leave empty → ARMD uses empty negatives for all regions
-- provide **one** negative line → it is reused for all regions
-- provide one negative line per region
+## Quick start
 
-In v0.1.2, negative prompts with text are handled much more safely than before, even when prompt lengths vary significantly.
+Open one of the bundled workflows:
 
----
+- `workflows/ARMD_UPSCALING_SDXL_Workflow.json` for creative upscaling from a source image
+- `workflows/ARMD_TXT2IMG_SDXL_Workflow.json` for multi-prompt composition on an empty latent
 
-## 🤖 Captioner / VLM support
+Both follow the same shape: `Egregora Region Plan` → `Egregora Regional Conditioning` → `Egregora Adaptive Diffusion Apply` → `KSampler` → `VAE Decode (Tiled)` → `Egregora Restore Original Size`.
 
-Captioners are **optional**.
+1. Load the workflow, set your image (or empty latent) and checkpoint.
+2. Open `Egregora Region Plan` and choose region size. Connect its `region_order_text` output to a text display node to see the grid order.
+3. In `Egregora Regional Conditioning`, write one prompt per line, in the order shown by `region_order_text`.
+4. Queue. Use denoise below 1.0 for upscaling, denoise 1.0 for composition.
 
-ARMD works with:
-- manual prompts
-- external captioners
-- VLM-based regional descriptions
-- hybrid workflows where VLM output is edited manually before encoding
+## How it works
 
-If your captioner outputs **one caption per line**, it can usually connect directly to **Egregora Regional Conditioning**.
+Each region has three nested boxes:
 
-If it outputs one large paragraph or one single string, reformat it into newline-separated prompts first.
+- **core region**: the area the prompt owns. Core regions partition the latent canvas exactly, so every pixel has one semantic owner.
+- **context region**: the core expanded by `region_overlap`. This is the crop the model reads, so a region still sees its neighbors instead of inventing structure in isolation.
+- **write-back region**: the core expanded by `blend_feather`, with a linear ramp toward the edges. Predictions are accumulated into the shared canvas through these weights, so no region owns a hard boundary.
 
-A typical regional caption workflow is:
+`Egregora Adaptive Diffusion Apply` installs a UNet function wrapper on a clone of your model, so each denoising pass is sliced into context crops, batched, denoised with its own conditioning, and accumulated back through the write-back weights. Your base model stays untouched, so a regional branch and a non-regional branch can coexist in the same graph.
 
-1. build a region plan
-2. inspect or batch the regions
-3. caption each region
-4. send the newline-separated captions to Regional Conditioning
-5. run ARMD
+Geometry, batching, adapters, and conditioning normalization: [ARCHITECTURE.md](ARCHITECTURE.md).
 
----
+## Supported backbones
 
-## 🎛️ ControlNet support
+| Backbone | Status | ControlNet |
+| --- | --- | --- |
+| SDXL-class | validated | recommended across region borders |
+| Z-Image Turbo | validated | not required |
+| Krea 2 Turbo | validated | not required |
+| Z-Image (non-turbo) | not tested | not required |
+| Flux 2 | not tested | not required |
 
-ControlNet is **optional**, but often useful.
+Validated means a workflow was run end to end on that family with the results in the report. Set `compression` to the latent compression factor of your VAE, 8 for SDXL-class. ControlNet is optional in every case; it helps most where neighboring regions share structure, such as architecture, fabric, and faces at region borders.
 
-It can help preserve:
-- composition
-- edge structure
-- subject pose
-- depth logic
-- local geometry from a source image
+## Nodes
 
-Examples of useful controls:
-- tile
-- canny
-- depth
-- other structural preprocessors
+| Node | Role | Key inputs | Outputs |
+| --- | --- | --- | --- |
+| 🧭 Egregora Region Plan | aligns the canvas and computes the region grid | `region_width`, `region_height`, `region_overlap`, `blend_feather`, `compression`, `alignment_mode`, optional `image` or `latent` | `aligned_image`, `regions_batch`, `regions_list`, `region_plan`, `region_count`, `region_order_text` |
+| 🧠 Egregora Regional Conditioning | encodes one prompt per region | `clip`, `region_plan`, `positive_prompts`, optional `negative_prompts` | `regional_positive`, `regional_negative`, `placeholder_positive`, `placeholder_negative`, `prompt_count` |
+| 🌐 Egregora Adaptive Diffusion Apply | patches the model with the regional mixer | `model`, `region_plan`, `regional_positive`, `regional_negative`, `region_batch_size`, `debug_runtime`, optional `runtime_payload_adapter` | `model` |
+| 🔎 Egregora Region Select | returns one core crop by 1-based index | `region_plan`, `regions_list`, `region_index` | `region` |
+| 📐 Egregora Restore Original Size | crops the padded result back to the original framing | `image`, `region_plan` | `restored_image` |
+| 🧩 Egregora Spatial Tensor Pack | optional payload of images and latents, sliced per region | four `name_*` strings, optional `image_a`, `image_b`, `latent_a`, `latent_b` | `runtime_payload_adapter` |
+| 📦 Egregora Static Payload Pack | optional payload of static string flags | `name_value_a`, `name_value_b`, `value_a`, `value_b` | `runtime_payload_adapter` |
+| 🔗 Egregora Runtime Adapter Merge | combines up to three payload adapters | optional `adapter_a`, `adapter_b`, `adapter_c` | `runtime_payload_adapter` |
 
-Important:
-ControlNet does **not** replace regional prompting.
+The three payload nodes are advanced plumbing for injecting extra per-region tensors or flags into the denoising pass. Plain upscaling and composition do not need them.
 
-A global prompt plus ControlNet can still produce local hallucinations. ARMD works best when:
+## Parameters that matter
 
-- regional prompts define what each zone should become
-- ControlNet acts as structural support
+| Parameter | Default | What it does |
+| --- | --- | --- |
+| `region_width`, `region_height` | 1024, 1024 | nominal region size in pixels. Smaller regions give finer prompt control and more passes. |
+| `region_overlap` | 384 | context padding around the core. This is how much neighboring image the model sees, not a semantic overlap between prompt owners. |
+| `blend_feather` | 64 | write-back smoothing. Fades the regional prediction near the core border so the handoff to the neighbor is gradual. This does not add context. |
+| `compression` | 8 | latent ratio of your VAE: pixel size divided by latent size. Both bundled SDXL workflows use 8. A wrong value surfaces as an explicit latent shape mismatch, not as a quietly bad image. |
+| `alignment_mode` | `pad_reflect` | `pad_reflect` extends the image to a compression-compatible size with bottom-right reflect padding, and `Egregora Restore Original Size` crops it back. `floor_crop` removes the excess pixels instead, which is destructive and cannot be restored. |
+| `region_batch_size` | 4 | regions denoised per batch. Lower uses less VRAM and more passes. |
+| `debug_runtime` | false | logs region count, batch count, and which region indices land in which batch. |
 
-In many cases:
-- **ARMD without ControlNet** is already stronger than a global-prompt tiled workflow
-- **ARMD with ControlNet** is stronger still when source structure matters
+Starting point for upscaling a 1024 px source to 4096 px: region size 1024, `region_overlap` 384, `blend_feather` 64 to 96, and a region batch size that fits your VRAM. Scaling rules for other region sizes are in [docs/HOWTO.md](docs/HOWTO.md).
 
-Implementation note: ARMD can regionalize compatible spatial tensors and precomputed residual dictionaries. It does not guarantee automatic support for every native ControlNet chain or every architecture-specific ControlNet implementation. In particular, some Z-Image-specific ControlNet Union workflows may require separate integration.
+## Prompt format
 
----
+`positive_prompts` is a newline-separated list in row-major plan order: the first line belongs to the top-left region, the last to the bottom-right. The count must match `region_count` exactly, or the node raises. `negative_prompts` accepts zero, one (broadcast to every region), or one per region.
 
-## 🔍 What “creative upscaling” means here
+Manual prompting is the intended mode. A vision-language model can write the first draft, one caption per core crop, and you edit from there.
 
-Creative upscaling is not only about adding texture.
+## Known limits
 
-In ARMD, it means allowing the model to improve or reinterpret **local structures**, such as:
+- Validation is qualitative and based on the scenes in the report. A large controlled benchmark is not published yet.
+- ControlNet support covers compatible spatial payloads and precomputed residuals. It does not cover every native ControlNet chain, and Z-Image ControlNet Union workflows need separate integration.
+- `floor_crop` is destructive. `Egregora Restore Original Size` can only recover reflection padding.
+- High resolutions still need tiled VAE encode and decode. ARMD coordinates regions, it does not make decoding cheaper.
+- Backbones marked as not tested are expected to work for structural reasons, not because they were measured.
 
-- clouds, sun, sky transitions
-- buildings and architectural details
-- gardens, vegetation, terrain
-- vehicles and objects
-- semantic transitions between neighboring regions
+Model choice, prompt strategy, captioning, ControlNet setup, and error messages: [docs/HOWTO.md](docs/HOWTO.md).
+How ARMD relates to tiled VAE, Divide-and-Enhance, and SeedVR2: [docs/NEIGHBORS.md](docs/NEIGHBORS.md).
+The technical report and what the implementation added since publication: [docs/PAPER.md](docs/PAPER.md).
 
-This is why ARMD becomes especially valuable beyond very low denoise values.
+## Citation
 
-At low denoise, many tiled workflows can appear acceptable because they are not changing enough to expose their weaknesses.  
-At higher denoise, independent or poorly coordinated tiles tend to break down much more easily.
+```bibtex
+@techreport{eliasgattas2026armd,
+  author      = {Elias Gatt{\'a}s, Lucas},
+  title       = {ARMD: Adaptive Regional Mixture of Diffusers for
+                 Hallucination-Reduced Creative Upscaling},
+  year        = {2026},
+  doi         = {10.5281/zenodo.19656761},
+  url         = {https://doi.org/10.5281/zenodo.19656761},
+  institution = {Zenodo},
+  type        = {Technical report}
+}
+```
 
-ARMD is aimed at the point where you want:
-- more detail
-- more structure
-- more semantic control
-- fewer regional conflicts
+The concept DOI `10.5281/zenodo.19656760` always resolves to the latest version.
 
----
+## License and credits
 
-## 🧪 Two main workflow modes
-
-### 1. Creative upscaling from a source image
-This is the main use case.
-
-Typical logic:
-- load image
-- optionally resize to a working target
-- create region plan
-- generate prompts manually or with a captioner
-- optionally apply ControlNet
-- run ARMD
-- restore original size
-
-For this mode, denoise is usually **below 1.0**, depending on how much reinterpretation you want.
-
-### 2. Blank-canvas regional generation
-ARMD can also be used for multi-prompt image generation from scratch.
-
-This now works best by using:
-- an **Empty Latent** to define canvas resolution
-- optionally a base/noise image for canvas guidance if desired
-- a region plan aligned to that latent canvas
-- one prompt per region
-
-For true from-scratch generation, use:
-
-- **denoise = 1.0**
-- a latent-driven canvas
-- regional prompts assigned line by line
-
----
-
-## 🧱 IMAGE and LATENT input support in Region Plan
-
-`Egregora Region Plan` can now work with:
-
-- **IMAGE only**
-- **LATENT only**
-- **IMAGE + LATENT**
-
-Why this matters:
-
-- for **upscaling**, IMAGE-only is often enough
-- for **generation from scratch**, LATENT is often the best source of truth for canvas size
-- for mixed workflows, IMAGE + LATENT helps keep resolution synchronized between visual reference and diffusion canvas
-
-If a LATENT is provided, ARMD can use it to define the exact working resolution even when there is no strong source image.
-
----
-
-## 🔧 Recommended starting workflows
-
-### Upscaling workflow
-1. **Load image**
-2. optionally resize to working target
-3. **Egregora Region Plan**
-4. caption each region or write prompts manually
-5. **Egregora Regional Conditioning**
-6. optionally add **ControlNet**
-7. **Egregora Adaptive Diffusion Apply**
-8. **KSampler**
-9. **VAE Decode Tiled**
-10. **Egregora Restore Original Size**
-
-### From-scratch generation workflow
-1. **Empty Latent Image**
-2. optionally create or pass a base/noise image
-3. **Egregora Region Plan**
-4. prepare one prompt per region
-5. **Egregora Regional Conditioning**
-6. **Egregora Adaptive Diffusion Apply**
-7. **KSampler** with `denoise = 1.0`
-8. **VAE Decode Tiled**
-
-### ARMD + refinement workflow
-1. run ARMD to produce a coherent regional diffusion result
-2. optionally split the result into controlled tiles
-3. refine with a complementary upscaler such as SeedVR2
-4. recombine or continue with Divide-and-Enhance-style tile handling when local tile control is needed
-
-This workflow is useful when ARMD provides the semantic layout and SeedVR2 provides an additional refinement pass.
-
----
-
-## 📌 Notes on tiled VAE encode / decode
-
-Tiled VAE encode and decode remain complementary tools in ARMD workflows.
-
-They help:
-- process large images safely
-- reduce memory pressure
-- keep VAE conversion practical at higher resolutions
-
-But tiled VAE alone does **not** solve the semantic coordination problem between regions.
-
-ARMD addresses that by combining:
-- region planning
-- regional conditioning
-- context-aware denoising
-- controlled write-back
-
----
-
-## 🧱 Notes on Divide-and-Enhance
-
-Divide-and-Enhance and ARMD solve related but different problems.
-
-**ARMD** is designed for regional semantic coordination during diffusion. It is most useful when different areas of the canvas need different prompts or different semantic behavior.
-
-**Divide-and-Enhance** remains useful when the goal is to divide, process, and recombine image regions in a more controlled tile pipeline. It can be especially helpful when used with non-diffusion or video-oriented refinement models such as SeedVR2, where the goal is not necessarily to inject different prompts into the denoising process, but to improve the already generated image through local enhancement.
-
-So Divide-and-Enhance is not made obsolete by ARMD. It remains a practical companion for workflows where tiled refinement, tile export, tile recombination, or post-diffusion enhancement is the main goal.
-
----
-
-## ⚙️ Important note about batching order
-
-In v0.1.2, ARMD may process regions in an order that differs from the spatial row-major order.
-
-This is intentional.
-
-When prompt lengths differ substantially, ARMD groups regions by **same context bbox size** and then sorts them by **prompt length** inside those groups before batching.
-
-Why this exists:
-- it reduces useless cross-attention padding
-- it improves efficiency when users mix short and long prompts
-- it becomes increasingly relevant in large high-resolution workflows with many regions
-
-What it does **not** change:
-- each region still reads the correct context crop
-- each region still writes back to the correct canvas position
-- the final visual accumulation remains spatially correct
-
-This means the output is still correct, even if logs show a processing order that looks different from the visual layout.
-
-If `debug_runtime=True`, ARMD now prints:
-- `region_count`
-- `batch_count`
-- `region_indices_per_batch`
-
-This makes the batching order explicit and easier to debug.
-
----
-
-## 🧪 Research status
-
-ARMD is currently best understood as an **open technical implementation and research-oriented workflow**.
-
-The current implementation is supported by practical experiments and qualitative comparisons. A more formal scientific evaluation would require:
-
-- larger controlled test sets
-- fixed seeds and fixed baselines
-- ablation studies for context size, feather size, prompt strategy, and model choice
-- systematic comparison against global-prompt tiled diffusion, independent tiled img2img, and shared-canvas alternatives
-- human or perceptual evaluation for seam visibility, semantic consistency, and hallucination reduction
-
-This README therefore presents ARMD as a practical open-source method and experimental workflow, not as a fully benchmarked universal solution.
-
----
-
-## 📚 Research background
-
-ARMD is inspired by practical gaps between public tools and shared-canvas diffusion research.
-
-Important references include:
-- MultiDiffusion
-- Mixture of Diffusers
-- DemoFusion
-- SpotDiffusion
-- regional captioning and regional super-resolution work such as C-Upscale and RAGSR
-
-ARMD does **not** claim to invent all of these ideas from scratch.
-
-Its purpose is to make this kind of regional conditioning workflow **usable in practice**, especially for:
-- artists
-- creative developers
-- image pipeline builders
-- advanced ComfyUI users
-
----
-
-## 💛 Acknowledgements
-
-This project was developed through practical experimentation inside the wider ComfyUI ecosystem.
-
-Thanks to the open-source diffusion community for building the tools, workflows, discussions, and research foundations that make this kind of work possible.
+MIT, see [LICENSE](LICENSE). Algorithmic lineage and references are in [ATTRIBUTION.md](ATTRIBUTION.md). Release history is in [CHANGELOG.md](CHANGELOG.md). Built inside the ComfyUI ecosystem, on top of work by the shared-canvas and tiled-diffusion community.
