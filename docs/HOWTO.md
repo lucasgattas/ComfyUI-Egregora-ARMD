@@ -37,6 +37,10 @@ Backbone notes:
 | 768 | 256 | 48 to 64 |
 | 512 | 192 | 32 to 48 |
 
+![Overlap and feather sensitivity](images/sensitivity.webp)
+
+<p align="center"><sub>The same nine blank-canvas prompts at four overlap and feather values. Low values keep the grid edges visible; high feather blends more smoothly but starts mixing neighboring content.</sub></p>
+
 Region count grows with the canvas, so a 4096 px canvas with 1024 px regions is a 4 by 4 grid (16 regions), and with 512 px regions it is 8 by 8 (64 regions). More regions means finer prompt control, more passes, and a longer prompt list to write.
 
 If seams are visible, raise `blend_feather` before raising `region_overlap`. If structures disagree across a border, raise `region_overlap` or add ControlNet. If a single region looks flat or repetitive, lower region size.

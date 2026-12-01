@@ -7,6 +7,10 @@ ARMD (Adaptive Regional Mixture of Diffusers) is a regional conditioning layer f
 
 It is a ComfyUI-native operationalization of the regional diffusion idea behind Mixture of Diffusers, with the region geometry exposed in the graph: which area a prompt owns, which crop the model reads, and which pixels are written back are all visible nodes you can inspect and adjust.
 
+![1024 px input on top, ARMD result at 4K with ControlNet below](docs/images/hero.webp)
+
+<p align="center"><sub>1024 px input (top) and the same scene at 4K with ARMD plus ControlNet (bottom), default settings, kl_optimal scheduler.</sub></p>
+
 Use it for:
 
 - creative upscaling of an existing image with per-region prompts, at denoise values where a global prompt starts to drift
@@ -45,6 +49,10 @@ Each region has three nested boxes:
 - **core region**: the area the prompt owns. Core regions partition the latent canvas exactly, so every pixel has one semantic owner.
 - **context region**: the core expanded by `region_overlap`. This is the crop the model reads, so a region still sees its neighbors instead of inventing structure in isolation.
 - **write-back region**: the core expanded by `blend_feather`, with a linear ramp toward the edges. Predictions are accumulated into the shared canvas through these weights, so no region owns a hard boundary.
+
+![ARMD operator sequence](docs/images/diagram.webp)
+
+<p align="center"><sub>Operator sequence: input, canvas alignment and region plan, regional prompts, regional denoising wrapper, weighted accumulation. The optional ControlNet path feeds residuals into the wrapper.</sub></p>
 
 `Egregora Adaptive Diffusion Apply` installs a UNet function wrapper on a clone of your model, so each denoising pass is sliced into context crops, batched, denoised with its own conditioning, and accumulated back through the write-back weights. Your base model stays untouched, so a regional branch and a non-regional branch can coexist in the same graph.
 
@@ -96,6 +104,20 @@ Starting point for upscaling a 1024 px source to 4096 px: region size 1024, `reg
 `positive_prompts` is a newline-separated list in row-major plan order: the first line belongs to the top-left region, the last to the bottom-right. The count must match `region_count` exactly, or the node raises. `negative_prompts` accepts zero, one (broadcast to every region), or one per region.
 
 Manual prompting is the intended mode. A vision-language model can write the first draft, one caption per core crop, and you edit from there.
+
+![Blank-canvas composition from nine regional prompts](docs/images/composition.webp)
+
+<p align="center"><sub>Blank canvas at denoise 1.0: nine prompts in plan order on the left, the composed result on the right.</sub></p>
+
+## Results
+
+Three scenes, each upscaled with the settings reported in the paper. Every panel shows the source on top, then ARMD and ARMD with ControlNet.
+
+| Portrait, simple background | Artistic photography, plain light background | Multi-element composition, open sky |
+| --- | --- | --- |
+| <img src="docs/images/test1.webp" width="300" alt="Test 1: portrait against a simple background, source, ARMD and ARMD with ControlNet"> | <img src="docs/images/test2.webp" width="300" alt="Test 2: artistic photograph against a plain light background, source, ARMD and ARMD with ControlNet"> | <img src="docs/images/test3.webp" width="300" alt="Test 3: multi-element composition with open sky, source, ARMD and ARMD with ControlNet"> |
+
+The failure these scenes target is the one a single global prompt produces: texture described for one part of the frame reappears in flat areas where it does not belong, and overlapping tiles disagree on structure. The report compares each scene against a global-prompt Mixture of Diffusers baseline and a Divide-and-Enhance baseline, with and without ControlNet, at the same denoise. Figures 4 to 9 carry those baselines and the crop-level inspection; [docs/PAPER.md](docs/PAPER.md) maps every figure to the claim it supports.
 
 ## Known limits
 
